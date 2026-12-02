@@ -8,7 +8,11 @@ load_dotenv()
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 # Any Gemini text model works; flash models are fast and on the free tier
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+# Tried next when the first model is retired (404) or busy (429/5xx). The "latest" alias
+# always points to Google's current Flash-Lite model.
+FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-lite-latest")
+RETRY_STATUSES = {404, 429, 500, 503}
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 
@@ -36,15 +40,20 @@ def generate_itinerary(description: str, destinations: list[str]) -> str:
     if not GEMINI_API_KEY:
         raise ItineraryError("GEMINI_API_KEY is not set in backend/.env")
 
-    try:
-        response = httpx.post(
-            GEMINI_URL.format(model=GEMINI_MODEL),
-            headers={"x-goog-api-key": GEMINI_API_KEY},
-            json={"contents": [{"parts": [{"text": build_prompt(description, destinations)}]}]},
-            timeout=60,
-        )
-    except httpx.HTTPError as e:
-        raise ItineraryError(f"Could not reach Gemini: {e}") from e
+    models = [GEMINI_MODEL] + ([FALLBACK_MODEL] if FALLBACK_MODEL and FALLBACK_MODEL != GEMINI_MODEL else [])
+    prompt = {"contents": [{"parts": [{"text": build_prompt(description, destinations)}]}]}
+    for model in models:
+        try:
+            response = httpx.post(
+                GEMINI_URL.format(model=model),
+                headers={"x-goog-api-key": GEMINI_API_KEY},
+                json=prompt,
+                timeout=60,
+            )
+        except httpx.HTTPError as e:
+            raise ItineraryError(f"Could not reach Gemini: {e}") from e
+        if response.status_code not in RETRY_STATUSES:
+            break
 
     if response.status_code != 200:
         raise ItineraryError(f"Gemini returned {response.status_code}: {response.text[:200]}")
