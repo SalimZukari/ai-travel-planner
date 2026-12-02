@@ -1,0 +1,16 @@
+# Secrets
+.env
+!.env.example
+
+# Python
+venv/
+.venv/
+__pycache__/
+
+# Local database (created by seed.py)
+*.db
+
+# Node
+node_modules/
+dist/
+.DS_Store
